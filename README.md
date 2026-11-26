@@ -89,38 +89,48 @@ A brand-new name can take a while to show up in public DNS. Before travelling, d
 
 ## Keeping the Claude login alive
 
-The engine is the Claude Code CLI signed in with a subscription. Its token is renewed each time it is used (access token about 8 hours, renewal token about 8 days, rolling), stored in `~/.claude/.credentials.json` on the Pi. If PolyGo sits unused for about a week the renewal can lapse, and then every translation fails with the generic "Could not translate" message.
+The engine is the Claude Code CLI signed in with a subscription. Its token is renewed each time it is used (access token about 8 hours, renewal token about 8 days, rolling), stored in `~/.claude/.credentials.json` on the Pi. **Since 2026-11-26 the Pi uses a one-year token from `claude setup-token` instead** (in a private systemd drop-in, `polygo-api.service.d/token.conf`), which takes priority over that file. If PolyGo sits unused for about a week the renewal can lapse, and then every translation fails with the generic "Could not translate" message.
 
 **Keep-alive (`keepalive.py`, automatic).** If a whole day passes with no successful Claude call, the server makes one tiny Haiku call (about 550 tokens, a hundredth of a cent). It checks 60 seconds after start-up and every 30 minutes. A real translation counts as use, so on a normal day it never fires. The result is in ⋯ → **Stats** → Translator → **Claude login** ("working, last used 3 h ago", or "PROBLEM: …" plus a hint if it looks like a login problem). Settings (environment): `POLYGO_KEEPALIVE_HOURS` (24), `POLYGO_KEEPALIVE_CHECK_SECONDS` (1800), `POLYGO_KEEPALIVE_MODEL` (`claude-haiku-5-5`). State is a few numbers in `keepalive.json`. `python tests/keepalive_test.py` runs its 26 checks.
 
-### If the login has expired: sign in again from your phone
+## If something breaks: fix it from your phone
 
-You need the Pi online (at home Wi-Fi or on a phone hotspot, it joins Tailscale by itself) and, on the phone, the Tailscale app signed in to the same account plus any SSH app (Termius, Blink, JuiceSSH, ...). The public link only serves the web page, not SSH, so this is only reachable from your own tailnet.
+The public link only serves the web page. Repairs need SSH, which is reachable from outside the home **only over Tailscale**.
 
-1. Turn Tailscale on, on the phone.
-2. In the SSH app, connect to host `polygo` (or its Tailscale address `100.76.2.93`), user `spidey`, with the Pi's password. (Password login is enabled on the Pi. Your PC's key `~/.ssh/polygo_zero` is on the PC only; you do not need to copy it to the phone. Optional upgrade: `sudo tailscale set --ssh` on the Pi turns on Tailscale SSH, which needs no password or key from a phone on the tailnet. It is off today.)
-3. Check what is wrong: `~/.npm-global/bin/claude auth status` (it shows `"loggedIn": true` when the login is fine)
-4. Sign in again: run `~/.npm-global/bin/claude`, type `/login` and pick the Claude account (subscription) sign-in if it asks. It prints a web address. Open it in the phone's browser, sign in to Claude, copy the code it shows and paste it into the SSH app. Then `/exit`.
-5. Make the server pick it up: `systemctl --user restart polygo-api`
-6. Check: ⋯ → Stats → Claude login should say "working", or send a test message.
+### Set up once, while at home
 
-If the Pi cannot be reached at all: check the Pi has power and internet, and that its name shows up as online in the Tailscale app. Rehearse steps 1 to 3 once on your phone's hotspot before a trip.
+Checked on 2026-11-26: the Pi's Tailscale network had **no phone or PC in it yet**, so remote access does not work until this is done.
 
-**Lost every admin phone?** On the Pi: `cd ~/polygo && ./venv/bin/python devices.py recovery` prints a one-time admin link (`<address>/#i=<token>`).
+1. Install the **Tailscale** app on your phone and sign in with **the same account the Pi uses**. `polygo` must appear in the app's list of devices.
+2. Install an SSH app (Termius, Blink, JuiceSSH, ...). New host: address `100.76.2.93`, user `spidey`, password: the Pi's password. (Your PC's key stays on the PC. Optional: `sudo tailscale set --ssh` on the Pi turns on Tailscale SSH. It is off.)
+3. **Rehearse with the phone's Wi-Fi switched off:** connect, then run `systemctl --user status polygo-api` (press `q` to leave).
 
-**Long-lived token (not used).** `claude setup-token` can make a token that is said to last about a year (set as `CLAUDE_CODE_OAUTH_TOKEN`). We did not switch to it: open bug reports describe 401 errors with such tokens, including in long-running processes, and PolyGo is one long-running process. The self-renewing login plus the keep-alive is the safer setup. If you ever try it, test it with a real session first and keep the normal login as the fallback.
+To use a laptop away from home too, install Tailscale on it and sign in the same way.
 
-### Deploying changes
+### When something is wrong
 
-The Pi has no git. Copy changed files from the PC and restart:
+First, in any browser, open `<public address>/api/health`. If it shows `"ok": true`, the Pi, the server and the public link are working, so look at that one phone or at the Claude sign-in (⋯ → **Stats** → **Claude login**). If it does not load, connect with SSH (Tailscale on, then the SSH app).
 
-```bash
-scp -i ~/.ssh/polygo_zero server.py keepalive.py spidey@polygo.local:polygo/
-scp -i ~/.ssh/polygo_zero static/* spidey@polygo.local:polygo/static/
-ssh -i ~/.ssh/polygo_zero spidey@polygo.local 'systemctl --user restart polygo-api'
-```
+| Problem | Command on the Pi |
+|---|---|
+| Is PolyGo running? | `systemctl --user status polygo-api` (`q` leaves) |
+| Restart PolyGo (try this first; it ends open conversations) | `systemctl --user restart polygo-api` |
+| Public link does not load | `tailscale funnel status`, and to switch it on again `tailscale funnel --bg 8765` |
+| Is the Pi healthy? | `uptime; free -h; df -h /; vcgencmd get_throttled` (`throttled=0x0` is good) |
+| Restart the whole Pi (asks for the password) | `sudo reboot`, then wait 2 to 3 minutes |
+| Every admin phone is locked out | `cd ~/polygo && ./venv/bin/python devices.py recovery MyPhone` and open `<public address>/#i=<the token it prints>` (use a name that is not taken) |
 
-Tests run from the PC (the Pi has no `tests/` folder).
+PolyGo, Tailscale and SSH are set to start by themselves after a reboot.
+
+**Translations fail and Claude login shows a problem** (for example, the one-year token ran out):
+
+1. `~/.npm-global/bin/claude setup-token`. Open the address it prints on your phone, sign in, and copy the token it shows.
+2. `bash ~/polygo/new-token.sh` and paste the token.
+3. Translate one sentence to check.
+
+Running `/login` alone does **not** help while a token is installed, because the token takes priority. To drop the token and sign in the old way: `rm ~/.config/systemd/user/polygo-api.service.d/token.conf && systemctl --user daemon-reload && systemctl --user restart polygo-api`, then `~/.npm-global/bin/claude`, type `/login`, and restart `polygo-api` again.
+
+**If SSH cannot connect at all:** check that Tailscale is on and `polygo` shows as online. If it is offline, someone at home has to check the Pi's power and the home internet: unplug the Pi, wait 10 seconds, plug it in, wait 3 minutes. Nothing can restart a frozen or offline Pi remotely. (Pulling the plug can damage the SD card, so use `sudo reboot` whenever SSH works.)
 
 ## Backup
 
