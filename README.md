@@ -66,6 +66,8 @@ POLYGO_MODEL=claude-sonnet-5-5 ./venv/bin/uvicorn server:app --host 127.0.0.1 --
 
 **Who is speaking.** In a conversation, the other phones see "Maya is speaking…" while Maya's microphone is open, then "Translating what Maya said…" until the message arrives. Only that fact is shared, never any words, and nothing is stored. If a phone goes quiet without saying so, "speaking" lapses after about 12 seconds. `python tests/activity_test.py` checks these rules (no server or Claude login needed).
 
+**When a message may not have come across.** The speaker cannot read the other languages, so if the translator was not sure, or someone's translation is missing, the speaker's message loses its tick and shows "This may not have come across to Jonas. Please say it again in short, simple words." (with the names, in the speaker's page language). `python tests/doubt_test.py` checks who gets named.
+
 **Invitation test.** `python tests/invite_test.py <server url> <admin token from python devices.py recovery>` runs 37 checks of the phone list and invitations against a running server (it makes and deletes its own test phones; no Claude login needed).
 
 A systemd user unit is in `deploy/polygo-api.service`. Private, git-ignored files: `passcode.txt`, `devices.json`, `stats.json`, `keepalive.json`, `glossary.txt` (start from `glossary.example.txt`), `corrections.jsonl`.

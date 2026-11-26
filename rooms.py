@@ -167,6 +167,11 @@ class Room:
             return {k: ev[k] for k in ("id", "kind", "ts", "name", "lang", "names") if k in ev}
         out = {"id": ev["id"], "kind": "message", "ts": ev["ts"], "from": ev["name"], "from_lang": ev["lang"],
                "mine": ev["pid"] == p.pid, "original": ev["text"], "ok": ev["ok"], "translated": True}
+        if out["mine"]:                             # the speaker cannot read the other languages: say who may have missed it
+            doubt = [name for name, lang in ev.get("listeners", ())
+                     if lang != ev["lang"] and (not ev["ok"] or not ev["tr"].get(lang))]
+            if doubt:
+                out["doubt"] = doubt
         if ev["lang"] == p.lang:
             out["text"] = ev["text"]
             out["translated"], out["ok"] = False, True       # nothing was translated for them, so nothing to doubt
@@ -265,7 +270,9 @@ class Room:
         p.sent.append(now)
 
     async def post(self, p, text, tr, n, ok):
-        return await self.publish("message", pid=p.pid, name=p.name, lang=p.lang, text=text, tr=tr, n=n, ok=ok)
+        listeners = tuple((q.name, q.lang) for q in self.people.values() if q.pid != p.pid)   # who was there to get it
+        return await self.publish("message", pid=p.pid, name=p.name, lang=p.lang, text=text, tr=tr, n=n, ok=ok,
+                                  listeners=listeners)
 
     async def poll(self, pid, since, wait, av=-1):
         """Long poll: returns as soon as there is something new for this person, or after `wait` seconds."""
