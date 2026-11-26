@@ -2,7 +2,7 @@
 
 A small real-time family translator. Two people who share no language talk through one web page on their phones: it listens, translates, shows the result and speaks it. Built for **Assamese ⇄ German** (Hindi and English also work).
 
-**Status:** working. Runs on a dedicated Raspberry Pi 4, reachable from anywhere over a public HTTPS link; only phones that an admin has set up get in. Next: a Wi-Fi setup hotspot so the Pi can travel, and the iPhone test.
+**Status:** working. Runs on a dedicated Raspberry Pi 4, reachable from anywhere over a public HTTPS link; only phones that an admin has set up get in. The Pi stays at home; phones reach it over their own internet. Next: more use by the family, and the iPhone test.
 
 ## How a translation works
 
@@ -64,7 +64,9 @@ POLYGO_MODEL=claude-sonnet-5-5 ./venv/bin/uvicorn server:app --host 127.0.0.1 --
 
 **Speed.** `POLYGO_EFFORT` (`low`, `medium`, `high`, `xhigh`, `max`; unset = the CLI's default) sets how long the model thinks before it answers. On the Pi, `low` roughly halved the average wait (about 3.6 s against 7.8 s for a sentence, and the slowest fell from about 20 s to 7 s). Quality is a judgement call, especially for Assamese, so compare the same few sentences both ways and delete the `POLYGO_EFFORT` line in the service to go back. `python tests/effort_test.py` checks the setting is read safely (an unknown value is ignored).
 
-**Invitation test.** `python tests/invite_test.py <server url> <admin token from python devices.py recovery>` runs 33 checks of the phone list and invitations against a running server (it makes and deletes its own test phones; no Claude login needed).
+**Who is speaking.** In a conversation, the other phones see "Maya is speaking…" while Maya's microphone is open, then "Translating what Maya said…" until the message arrives. Only that fact is shared, never any words, and nothing is stored. If a phone goes quiet without saying so, "speaking" lapses after about 12 seconds. `python tests/activity_test.py` checks these rules (no server or Claude login needed).
+
+**Invitation test.** `python tests/invite_test.py <server url> <admin token from python devices.py recovery>` runs 37 checks of the phone list and invitations against a running server (it makes and deletes its own test phones; no Claude login needed).
 
 A systemd user unit is in `deploy/polygo-api.service`. Private, git-ignored files: `passcode.txt`, `devices.json`, `stats.json`, `keepalive.json`, `glossary.txt` (start from `glossary.example.txt`), `corrections.jsonl`.
 
@@ -118,6 +120,18 @@ ssh -i ~/.ssh/polygo_zero spidey@polygo.local 'systemctl --user restart polygo-a
 
 Tests run from the PC (the Pi has no `tests/` folder).
 
+## Backup
+
+The phone list, family notes, corrections and counters exist only on the Pi. In Git Bash, on the PC:
+
+```bash
+bash deploy/backup-pi.sh
+```
+
+It copies `devices.json`, `glossary.txt`, `corrections.jsonl`, `stats.json` and `keepalive.json` into a new dated folder under `E:\PolyGo-backup` (outside the code folder, because it is private data) and checks that every copy matches. Away from home, add `spidey@<the Pi's Tailscale address>`. The Claude token is not backed up; make a new one with `claude setup-token`.
+
+To restore on a new or wiped Pi (after the normal setup): copy those files into `~/polygo/`, run `chmod 600` on them, and restart `polygo-api`. Phones that were set up keep working, because the server recognises their keys from `devices.json`, as long as the public address stays the same. This restore has not been rehearsed yet.
+
 ## Security
 
 | Threat | Protection |
@@ -142,8 +156,8 @@ Honest limits: someone who steals an unlocked phone has that phone's access unti
 - [x] Admin stats panel (counters only), Claude login keep-alive, light / dark / automatic appearance, home-screen icon
 - [ ] **Spam guardrail** for invitations (one phone sending many): later. For now a room holds at most 30 open invitations, one request invites at most 10, and asking the same person again within a minute is ignored.
 - [ ] To check on real phones: the red invitation bubble (does it show when PolyGo is opened, does one tap join), the first real session with the family, the microphone and voices in a room, iPhone speech and screen-on behaviour, Android voices, the Axomiya texts (draft) by a speaker, the German by a speaker, the Hindi
-- [ ] **Wi-Fi setup hotspot**: installed (comitup, `deploy/set-hotspot.sh`); the outdoor test is still to do
-- [ ] Before travelling: turn off the Tailscale key expiry for the Pi; rehearse the phone login above; back up `devices.json`, `glossary.txt`, `corrections.jsonl`, `stats.json` (they exist only on the Pi)
+- [ ] Wi-Fi setup hotspot (comitup, `deploy/set-hotspot.sh`): installed, but **not needed**, since the Pi stays at home. No outdoor test planned.
+- [ ] Rerun `bash deploy/backup-pi.sh` after setting up new phones; rehearse a restore once
 - [ ] Ideas, only if testing shows a need: clearer errors (such as the usage limit), **quick phrases**, an in-app-browser hint, per-device message limits, tailnet-only access instead of the public link
 - [ ] Parked: commercial use (would need the Claude API or commercial terms, not a subscription), a Pi Zero 2W belt box (too little RAM for the Claude CLI)
 
