@@ -54,7 +54,7 @@ s, d, _ = call("GET", "/api/people", key=ADMIN)
 names = [p["name"] for p in d.get("people", [])]
 check("the list has the other phones, by name", s == 200 and "InvSmita" in names and "InvMechthild" in names, names)
 check("...but not this phone itself", all(p["id"] != ADMIN_ID for p in d["people"]))
-check("...and nothing secret (only id, name, language)", all(set(p) == {"id", "name", "lang"} for p in d["people"]))
+check("...and nothing secret (only id, name, language, and whether the link is still unopened)", all(set(p) - {"pending"} == {"id", "name", "lang"} for p in d["people"]))
 check("...sorted by name", names == sorted(names, key=str.lower), names)
 s, d, _ = call("GET", "/api/people", key=FRIEND)
 check("a friend's phone sees the same list (one rule for everyone)", s == 200 and "InvSmita" in [p["name"] for p in d["people"]], d)

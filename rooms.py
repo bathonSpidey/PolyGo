@@ -19,6 +19,7 @@ MAX_TEXT = 600
 RATE_COUNT, RATE_WINDOW = 8, 30.0   # messages per person per window
 MAX_PENDING = 6             # translations waiting in one room before we say "busy"
 INVITE_TTL = 2 * 3600       # an invitation waits this long for a phone to come online
+SPEAKING_TTL = float(os.environ.get("POLYGO_ROOM_SPEAKING_SECONDS", "12"))  # "is speaking" lapses unless the phone repeats it
 MAX_INVITED = 30            # open invitations in one room
 
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -42,6 +43,8 @@ class Participant:
         self.joined_event = 0
         self.last_seen = time.time()
         self.sent = deque()
+        self.speaking_until = 0.0                    # the microphone is open until then (unless repeated)
+        self.translating = 0                         # messages of this person being translated right now
 
 
 class Room:
@@ -60,6 +63,7 @@ class Room:
         self.pending = 0
         self.empty_since = None
         self.invited = {}                                   # device id -> {"name", "by", "ts"}: asked, not joined yet
+        self.act_ver = 0                                    # goes up when somebody starts or stops speaking / translating
 
     # ---- state ----
     def alive(self):
@@ -101,6 +105,49 @@ class Room:
         while f"Guest {n}" in taken:
             n += 1
         return f"Guest {n}"
+
+    # ---- what people are doing right now (never stored, never part of the conversation) ----
+    async def touch(self):
+        """Something about who is speaking or being translated changed: wake the waiting phones."""
+        self.act_ver += 1
+        async with self.cond:
+            self.cond.notify_all()
+
+    async def set_speaking(self, p, on):
+        was = p.speaking_until > 0
+        p.speaking_until = time.time() + SPEAKING_TTL if on else 0.0
+        if was != bool(on):                          # repeating "still speaking" wakes nobody
+            await self.touch()
+
+    async def begin_translating(self, p):
+        p.translating += 1
+        p.speaking_until = 0.0                       # their words have arrived: they have stopped speaking
+        await self.touch()
+
+    async def end_translating(self, p):
+        p.translating = max(0, p.translating - 1)
+        await self.touch()
+
+    def expire_speaking(self):
+        """A phone that went quiet without saying so (closed, no signal) stops counting as speaking."""
+        now = time.time()
+        gone = [p for p in self.people.values() if 0 < p.speaking_until <= now]
+        for p in gone:
+            p.speaking_until = 0.0
+        return bool(gone)
+
+    def activity(self, viewer):
+        """What everyone ELSE is doing, for one phone."""
+        now = time.time()
+        out = []
+        for p in self.people.values():
+            if p.pid == viewer.pid:
+                continue
+            if p.speaking_until > now:
+                out.append({"name": p.name, "state": "speaking"})
+            elif p.translating:
+                out.append({"name": p.name, "state": "translating"})
+        return out
 
     # ---- events ----
     async def publish(self, kind, **data):
@@ -220,7 +267,7 @@ class Room:
     async def post(self, p, text, tr, n, ok):
         return await self.publish("message", pid=p.pid, name=p.name, lang=p.lang, text=text, tr=tr, n=n, ok=ok)
 
-    async def poll(self, pid, since, wait):
+    async def poll(self, pid, since, wait, av=-1):
         """Long poll: returns as soon as there is something new for this person, or after `wait` seconds."""
         p = self.person(pid)
         floor = max(since, p.joined_event)           # never anything from before they joined
@@ -228,7 +275,9 @@ class Room:
         while True:
             p.last_seen = time.time()
             fresh = [e for e in self.events if e["id"] > floor]
-            if fresh or self.closed or time.monotonic() >= end:
+            if self.expire_speaking():
+                await self.touch()
+            if fresh or self.closed or time.monotonic() >= end or (av >= 0 and av != self.act_ver):
                 break
             try:
                 async with self.cond:
@@ -236,7 +285,7 @@ class Room:
             except asyncio.TimeoutError:
                 pass
         shown = [r for r in (self.render(e, p) for e in fresh) if r]
-        return {"events": shown, "last": max([floor] + [e["id"] for e in fresh]), "closed": self.closed,
+        return {"av": self.act_ver, "activity": self.activity(p), "events": shown, "last": max([floor] + [e["id"] for e in fresh]), "closed": self.closed,
                 **self.summary()}
 
 

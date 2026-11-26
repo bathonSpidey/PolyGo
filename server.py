@@ -407,6 +407,11 @@ class RoomProfile(BaseModel):
     name: str = ""
 
 
+class RoomActivity(BaseModel):
+    pid: str
+    speaking: bool
+
+
 class RoomSize(BaseModel):
     pid: str
     max_size: int
@@ -489,8 +494,18 @@ async def room_join(rid: str, r: RoomJoin, request: Request):
 
 
 @app.get("/api/rooms/{rid}/events", dependencies=[Depends(require_auth)])
-async def room_events(rid: str, pid: str = "", since: int = 0, wait: float = 20.0):
-    return await rooms.get(rid).poll(pid, since, wait)
+async def room_events(rid: str, pid: str = "", since: int = 0, wait: float = 20.0, av: int = -1):
+    return await rooms.get(rid).poll(pid, since, wait, av)
+
+
+@app.post("/api/rooms/{rid}/activity", dependencies=[Depends(require_auth)])
+async def room_activity(rid: str, a: RoomActivity):
+    """This phone opened or closed its microphone. Only that fact is shared, never any words."""
+    room = rooms.get(rid)
+    p = room.person(a.pid)
+    p.last_seen = time.time()
+    await room.set_speaking(p, a.speaking)
+    return {"ok": True}
 
 
 @app.post("/api/rooms/{rid}/messages", dependencies=[Depends(require_auth)])
@@ -507,12 +522,18 @@ async def room_send(rid: str, m: RoomMsg, request: Request):
     if targets:
         room.pending += 1
         try:
-            tr, n, ok = await engine.room_translate(p.lang, targets, text, p.tone)
-        except Exception as e:
-            raise HTTPException(503, f"translator failed ({type(e).__name__}); try again")
-        finally:
+            await room.begin_translating(p)             # the others see "translating what ... said"
+            try:
+                tr, n, ok = await engine.room_translate(p.lang, targets, text, p.tone)
+            except Exception as e:
+                raise HTTPException(503, f"translator failed ({type(e).__name__}); try again")
+            ev = await room.post(p, text, tr, n, ok)
+        finally:                                        # after the message is posted, so the note and the message swap at once
             room.pending -= 1
-    ev = await room.post(p, text, tr, n, ok)
+            await room.end_translating(p)
+    else:
+        await room.set_speaking(p, False)
+        ev = await room.post(p, text, tr, n, ok)
     stats.message(did, len(text))
     return {"id": ev["id"], "ok": ok, "ms": int((time.time() - t0) * 1000), "languages": targets}
 
